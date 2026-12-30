@@ -1,0 +1,89 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Using: $NEWEST"
+          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run core tests (simulator)
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project StudyNexus.xcodeproj \
+            -scheme StudyNexus \
+            -destination 'platform=iOS Simulator,OS=latest,name=iPhone 16' \
+            -only-testing:StudyNexusTests \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee test.log | tail -n 80
+
+      - name: Build app (unsigned)
+        run: |
+          xcodebuild \
+            -project StudyNexus.xcodeproj \
+            -scheme StudyNexus \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecat|BUILD (SUCCEEDED|FAILED)" | head -n 80
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/StudyNexus.app Payload/
+          zip -qr StudyNexus-unsigned.ipa Payload
+          ls -la StudyNexus-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyNexus-unsigned-ipa
+          path: StudyNexus-unsigned.ipa
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            test.log
+          if-no-files-found: ignore
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" StudyNexus-unsigned.ipa \
+            --title "StudyNexus iOS $GITHUB_REF_NAME" \
+            --notes "StudyNexus iOS $GITHUB_REF_NAME - unsigned IPA (arm64, iOS 17+). Sideload with Sideloadly or AltStore. GPL-3.0. Source: https://github.com/${{ github.repository }}" \
+          || gh release upload "$GITHUB_REF_NAME" StudyNexus-unsigned.ipa --clobber
