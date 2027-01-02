@@ -160,6 +160,26 @@ public struct LocalDateTime: Hashable, Sendable {
     public func timeString() -> String {
         String(format: "%02d:%02d", hour, minute)
     }
+
+    public static func now(in timeZone: TimeZone, date: Date = Date()) -> LocalDateTime {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return LocalDateTime(
+            date: LocalDate(year: c.year ?? 1970, month: c.month ?? 1, day: c.day ?? 1),
+            hour: c.hour ?? 0, minute: c.minute ?? 0, second: c.second ?? 0
+        )
+    }
+
+    public func adding(minutes: Int) -> LocalDateTime {
+        let d = instant(in: .utc).addingTimeInterval(TimeInterval(minutes * 60))
+        return LocalDateTime.now(in: .utc, date: d)
+    }
+
+    /// Compares wall-clock times of day (HH:mm:ss).
+    public func isTimeBefore(_ other: LocalDateTime) -> Bool {
+        (hour, minute, second) < (other.hour, other.minute, other.second)
+    }
 }
 
 public enum IsoTime {
